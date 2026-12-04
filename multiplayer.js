@@ -41,35 +41,118 @@
       this.root = new THREE.Group();
       this.root.name = `remote-player-${name}`;
       this.root.visible = false;
-      const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: .68, emissive: color, emissiveIntensity: .09 });
-      const darkMat = new THREE.MeshStandardMaterial({ color: 0x172522, roughness: .9 });
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(.22, .66, 4, 8), bodyMat);
-      body.position.y = .95;
-      this.root.add(body);
-      this.head = new THREE.Mesh(new THREE.SphereGeometry(.18, 12, 10), bodyMat);
-      this.head.position.set(0, 1.65, 0);
+
+      // A compact, low-poly hazmat scavenger: dark workwear, plated harness,
+      // sealed mask and a restrained player-colour beacon. No external assets.
+      const cloth = new THREE.MeshStandardMaterial({ color: 0x34413d, roughness: .94 });
+      const deep = new THREE.MeshStandardMaterial({ color: 0x151d1c, roughness: .9 });
+      const armor = new THREE.MeshStandardMaterial({ color: 0x59615c, roughness: .72, metalness: .28 });
+      const accent = new THREE.MeshStandardMaterial({ color, roughness: .62, emissive: color, emissiveIntensity: .12 });
+      const rubber = new THREE.MeshStandardMaterial({ color: 0x101514, roughness: .86 });
+      const metal = new THREE.MeshStandardMaterial({ color: 0x9aa49e, roughness: .48, metalness: .55 });
+      const lens = new THREE.MeshStandardMaterial({ color: 0xff7a32, roughness: .24, metalness: .12, emissive: 0xb9330c, emissiveIntensity: .8 });
+      const geometry = {
+        torso: new THREE.CapsuleGeometry(.245, .48, 3, 7),
+        sphere: new THREE.SphereGeometry(1, 9, 7),
+        smallSphere: new THREE.SphereGeometry(1, 7, 6),
+        limb: new THREE.CylinderGeometry(.072, .09, 1, 7),
+        forearm: new THREE.CylinderGeometry(.055, .073, 1, 7),
+        strap: new THREE.BoxGeometry(.075, .5, .045),
+        plate: new THREE.BoxGeometry(.34, .34, .07),
+        mask: new THREE.BoxGeometry(.29, .18, .08),
+        grille: new THREE.BoxGeometry(.12, .018, .018),
+        pouch: new THREE.BoxGeometry(.15, .17, .13),
+        boot: new THREE.BoxGeometry(.18, .12, .29),
+        belt: new THREE.BoxGeometry(.46, .10, .27),
+        buckle: new THREE.BoxGeometry(.09, .065, .035)
+      };
+      const add = (geo, mat, pos, scale) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(pos[0], pos[1], pos[2]);
+        if (scale) m.scale.set(scale[0], scale[1], scale[2]);
+        this.root.add(m);
+        return m;
+      };
+      add(geometry.torso, cloth, [0, .99, 0]);
+      add(geometry.sphere, armor, [0, 1.08, .105], [.32, .40, .18]);
+      add(geometry.plate, accent, [0, 1.12, .214], [1, .92, .34]);
+      add(geometry.belt, deep, [0, .72, .01]);
+      add(geometry.buckle, metal, [0, .72, .158]);
+      for (const side of [-1, 1]) {
+        add(geometry.strap, rubber, [side * .205, 1.08, .16], [1, .92, 1]);
+        add(geometry.pouch, deep, [side * .255, .78, .115]);
+        add(geometry.sphere, armor, [side * .34, 1.34, .015], [.23, .16, .22]);
+        add(geometry.smallSphere, accent, [side * .34, 1.35, .205], [.11, .045, .025]);
+        add(geometry.limb, cloth, [side * .16, .43, 0], [1, .48, 1]);
+        add(geometry.boot, rubber, [side * .16, .10, .045]);
+        add(geometry.sphere, armor, [side * .16, .16, .12], [.10, .045, .14]);
+      }
+      // Helmet/hood group is position-tracked from the camera when supplied.
+      this.head = new THREE.Group();
+      this.head.position.set(0, 1.61, .015);
       this.root.add(this.head);
-      this.eye = new THREE.Mesh(new THREE.SphereGeometry(.045, 8, 6), darkMat);
-      this.eye.position.set(0, 1.66, .16);
-      this.root.add(this.eye);
+      const h = (geo, mat, pos, scale) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(pos[0], pos[1], pos[2]);
+        if (scale) m.scale.set(scale[0], scale[1], scale[2]);
+        this.head.add(m);
+        return m;
+      };
+      h(geometry.sphere, cloth, [0, .005, 0], [.215, .245, .19]);
+      h(geometry.sphere, armor, [0, .105, .005], [.225, .15, .20]);
+      h(geometry.mask, rubber, [0, -.065, .164]);
+      h(geometry.sphere, deep, [0, -.105, .205], [.105, .085, .055]);
+      for (const side of [-1, 1]) {
+        h(geometry.sphere, metal, [side * .087, .052, .173], [.072, .057, .035]);
+        h(geometry.sphere, lens, [side * .087, .052, .201], [.042, .034, .018]);
+        h(geometry.sphere, armor, [side * .172, -.068, .035], [.055, .085, .08]);
+        h(geometry.sphere, accent, [side * .174, -.068, .105], [.032, .045, .018]);
+        h(geometry.smallSphere, metal, [side * .125, -.105, .219], [.013, .013, .009]);
+      }
+      for (let i = 0; i < 3; i++) h(geometry.grille, metal, [0, -.075 + i * .028, .218]);
+      // A small rear canister and hose sell the industrial suit without a heavy rig.
+      h(geometry.sphere, armor, [0, -.06, -.16], [.09, .13, .08]);
+      h(geometry.sphere, accent, [0, -.08, -.228], [.035, .045, .018]);
+
       this.hands = [-1, 1].map(side => {
-        const hand = new THREE.Mesh(new THREE.SphereGeometry(.105, 10, 8), bodyMat);
-        hand.position.set(side * .34, 1.15, .12);
-        this.root.add(hand);
+        const hand = add(geometry.sphere, rubber, [side * .48, .91, .035], [.105, .09, .12]);
+        add(geometry.sphere, armor, [side * .48, 1.00, .025], [.105, .055, .10]);
         return hand;
       });
-      // Minimal shoulder-to-hand arms make the avatar legible in desktop and VR.
-      this.arms = [-1, 1].map(side => {
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(.055, .075, .55, 7), bodyMat);
-        arm.position.set(side * .25, 1.22, .02);
-        this.root.add(arm);
-        return arm;
+      this.armSegments = [-1, 1].map((side, i) => {
+        const upper = new THREE.Mesh(geometry.limb, cloth);
+        const lower = new THREE.Mesh(geometry.forearm, armor);
+        const elbow = new THREE.Mesh(geometry.sphere, cloth);
+        elbow.scale.set(.083, .085, .083);
+        this.root.add(upper, lower, elbow);
+        return { side, upper, lower, elbow, index: i };
       });
+      this._poseArms();
+
       this.label = this.makeLabel(THREE, safeText(name));
-      this.label.position.set(0, 2.02, 0);
+      this.label.position.set(0, 2.19, 0);
       this.root.add(this.label);
       scene.add(this.root);
       this.target = null;
+    }
+    _segment(mesh, from, to) {
+      const delta = new this.THREE.Vector3().subVectors(to, from);
+      mesh.position.copy(from).addScaledVector(delta, .5);
+      mesh.scale.y = Math.max(.001, delta.length());
+      mesh.quaternion.setFromUnitVectors(new this.THREE.Vector3(0, 1, 0), delta.normalize());
+    }
+    _poseArms() {
+      const T = this.target;
+      for (let i = 0; i < 2; i++) {
+        const side = i ? 1 : -1;
+        const shoulder = new this.THREE.Vector3(side * .32, 1.34, .015);
+        const wrist = this.hands[i].position;
+        const elbow = new this.THREE.Vector3(side * .43, Math.min(1.22, (shoulder.y + wrist.y) * .5), (shoulder.z + wrist.z) * .5 + .035);
+        const arm = this.armSegments[i];
+        arm.elbow.position.copy(elbow);
+        this._segment(arm.upper, shoulder, elbow);
+        this._segment(arm.lower, elbow, wrist);
+      }
     }
     makeLabel(THREE, name) {
       const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 80;
@@ -94,20 +177,30 @@
       let d = T.yaw - root.rotation.y;
       d = Math.atan2(Math.sin(d), Math.cos(d)); root.rotation.y += d * .24;
       root.updateMatrixWorld(true);
-      if (T.head) this.head.position.lerp(root.worldToLocal(new this.THREE.Vector3(T.head.x,T.head.y,T.head.z)), .28);
+      // These are world-space positions from the sender; convert them to this
+      // smoothed body-root's local space. No head/hand rotation is fabricated.
+      if (T.head) this.head.position.lerp(root.worldToLocal(new this.THREE.Vector3(T.head.x, T.head.y, T.head.z)), .28);
       for (let i = 0; i < 2; i++) if (T.hands?.[i]) {
-        const local = root.worldToLocal(new this.THREE.Vector3(T.hands[i].x,T.hands[i].y,T.hands[i].z));
+        const local = root.worldToLocal(new this.THREE.Vector3(T.hands[i].x, T.hands[i].y, T.hands[i].z));
         this.hands[i].position.lerp(local, .3);
-        const shoulder = new this.THREE.Vector3((i ? 1 : -1)*.22, 1.38, 0);
-        const delta = new this.THREE.Vector3().subVectors(this.hands[i].position, shoulder);
-        this.arms[i].position.copy(shoulder).addScaledVector(delta, .5);
-        this.arms[i].scale.y = Math.max(.2, delta.length()/.55);
-        this.arms[i].quaternion.setFromUnitVectors(new this.THREE.Vector3(0,1,0), delta.normalize());
       }
+      this._poseArms();
     }
-    dispose() { this.root.parent?.remove(this.root); this.root.traverse(o => { o.geometry?.dispose?.(); if (o.material?.map) o.material.map.dispose(); }); }
+    dispose() {
+      this.root.parent?.remove(this.root);
+      const geometries = new Set(), materials = new Set(), textures = new Set();
+      this.root.traverse(o => {
+        if (o.geometry) geometries.add(o.geometry);
+        for (const material of (Array.isArray(o.material) ? o.material : [o.material])) if (material) {
+          materials.add(material);
+          if (material.map) textures.add(material.map);
+        }
+      });
+      for (const texture of textures) texture.dispose?.();
+      for (const geometry of geometries) geometry.dispose?.();
+      for (const material of materials) material.dispose?.();
+    }
   }
-
   class AirlockMultiplayer {
     constructor(options = {}) {
       this.THREE = options.THREE; this.scene = options.scene;
