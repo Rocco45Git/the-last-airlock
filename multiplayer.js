@@ -264,7 +264,7 @@
     async joinPublic() { await this._joinPeer(PUBLIC_ROOM_ID, 'PUBLIC'); }
     async joinPrivate(code) {
       const normalized = String(code || '').toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, '');
-      if (normalized.length !== 12) { this._status('Enter the full 12-character private code', true); return; }
+      if (normalized.length !== 4 && normalized.length !== 12) { this._status('Enter the 4-character private code (or a 12-character older code)', true); return; }
       await this._joinPeer(this._idForCode(normalized), normalized);
     }
     async _joinPeer(id, code) {
@@ -280,7 +280,7 @@
       } catch (e) { this._fail(`Could not connect: ${e.message}`); }
     }
     _newCode() {
-      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const bytes = new Uint8Array(12); crypto.getRandomValues(bytes);
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const bytes = new Uint8Array(4); crypto.getRandomValues(bytes);
       return Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
     }
     _idForCode(code) { return ROOM_PREFIX + code.toLowerCase(); }
@@ -406,7 +406,7 @@
     }
     _peerError(err) {
       const type = err?.type || '', message = err?.message || String(err || 'Network error');
-      if (type === 'unavailable-id') this._fail('That room is already hosted. Use another private room code, or try again later.');
+      if (type === 'unavailable-id') this._fail('That room is already hosted. For a private room, try hosting again to get another code.');
       else if (type === 'peer-unavailable') this._fail('Room not found or host is offline. Check the code and try again.');
       else if (type === 'network' || type === 'server-error') this._status(`Signalling service error: ${message}`, true);
       else this._status(`Network error: ${message}`, true);
