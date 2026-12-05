@@ -205,6 +205,7 @@
     constructor(options = {}) {
       this.THREE = options.THREE; this.scene = options.scene;
       this.getGameState = options.getGameState || (() => ({}));
+      this.getLevelData = options.getLevelData || (() => null); this.applyLevel = options.applyLevel || null; this.validateWelcome = options.validateWelcome || (() => '');
       this.applyGameState = options.applyGameState || (() => {});
       this.onAction = options.onAction || (() => null);
       this.onPlayerJoined = options.onPlayerJoined || (() => {});
@@ -312,7 +313,7 @@
       // Include the host's latest pose in the welcome packet so a newly joined
       // guest can draw the host immediately, without waiting for the next tick.
       if (this.localPose) poses.host = this.localPose;
-      conn.send({ v: VERSION, type: 'welcome', id: conn.peer, hostId: this.peer?.id, roster, game: this._snapshot(), poses });
+      let level=null;try{level=this.getLevelData?.()||null;}catch(e){console.error('getLevelData failed',e);}conn.send({ v: VERSION, type: 'welcome', id: conn.peer, hostId: this.peer?.id, roster, game: this._snapshot(), level, levelRequired:!!level, poses });
     }
     *_playersPosEntries() { for (const [id, p] of this.players) if (p.pose) yield [id, p.pose]; }
     _snapshot() { try { const s = this.getGameState(); return s && typeof s === 'object' ? s : {}; } catch (e) { console.error('getGameState failed', e); return {}; } }
@@ -340,6 +341,8 @@
       if (msg.type === 'reject') { this._fail(msg.reason || 'Room rejected the connection'); return; }
       if (msg.type === 'welcome') {
         this.myId = msg.id; this.hostId = msg.hostId; this.roster = msg.roster || [];
+        const welcomeError=this.validateWelcome(msg);if(welcomeError){this._fail(welcomeError);return;}
+        if(msg.levelRequired&&(!msg.level||typeof this.applyLevel!=='function'||this.applyLevel(msg.level)!==true)){this._fail('Host level transfer failed validation. Rejoin after the host checks the level file.');return;}
         this._status(`Joined room · ${this.roster.length}/${MAX_PLAYERS} players`);
         this.roomNode.textContent = this.roomCode === 'PUBLIC' ? 'PUBLIC ROOM' : `CODE: ${this.roomCode}`;
         this.applyGameState(msg.game || {}, { initial: true });
