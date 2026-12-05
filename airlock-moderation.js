@@ -143,7 +143,7 @@
         else if (action === 'logout-devs') this.logoutOtherDevs();
       });
       this.panel.style.display = 'none';
-      const buttonStack=document.createElement('div');buttonStack.style.cssText='position:fixed;right:18px;top:66px;z-index:12;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:auto';
+      const buttonStack=document.createElement('div');buttonStack.id='airlock-menu-stack';buttonStack.style.cssText='position:fixed;right:18px;top:66px;z-index:12;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:auto';
       const multiplayerButton=document.getElementById('airlock-mp-launch');if(multiplayerButton){multiplayerButton.style.position='static';buttonStack.appendChild(multiplayerButton);}
       const tab=document.createElement('button');tab.textContent='DEV CODE';tab.title='Open dev / moderator menu';tab.style.cssText='background:#0d211d;color:#d6ffeb;border:1px solid #8affd2;border-radius:6px;padding:8px;font:700 11px system-ui;cursor:pointer';tab.onclick=()=>this.toggleMenu();buttonStack.appendChild(tab);document.body.appendChild(buttonStack);this.tab=tab;
     }
