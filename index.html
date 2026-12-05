@@ -171,7 +171,24 @@ function updateModHUD(t){moderation._pollXR();modHUD.visible=renderer.xr.isPrese
 // A compact in-world display keeps mission and airlock prompts visible in the headset.
 const hudCanvas=document.createElement('canvas');hudCanvas.width=1024;hudCanvas.height=256;const hudCtx=hudCanvas.getContext('2d'),hudTexture=new THREE.CanvasTexture(hudCanvas);const hud=new THREE.Mesh(new THREE.PlaneGeometry(1.55,.39),new THREE.MeshBasicMaterial({map:hudTexture,transparent:true,depthTest:false}));hud.position.set(0,-.42,-1.35);hud.visible=false;camera.add(hud);let lastHud=0;
 function updateHud(t){hud.visible=renderer.xr.isPresenting;if(!hud.visible||t-lastHud<.25)return;lastHud=t;hudCtx.clearRect(0,0,1024,256);hudCtx.fillStyle=player.alive?'rgba(4,14,17,.88)':'rgba(90,0,18,.94)';hudCtx.fillRect(0,0,1024,256);hudCtx.fillStyle=player.alive?'#8affd2':'#ff4058';hudCtx.font='bold 31px sans-serif';hudCtx.fillText(player.alive?$('#objective').textContent:'CAUGHT // RESPAWNING',28,48);hudCtx.fillStyle='#e6f5f0';hudCtx.font='26px sans-serif';const door=nearestDoor();hudCtx.fillText(door?'A: '+(door.open?'SEAL ':'OPEN ')+door.name:'LEFT STICK MOVE · RIGHT STICK TURN',28,110);hudCtx.font='23px sans-serif';hudCtx.fillText(safeZone(player.pos)?'SAFE ZONE — MONSTERS CANNOT ENTER':'FIND RELAY. RETURN TO THE SAFE ZONE.',28,170);hudTexture.needsUpdate=true;}
-function frame(now){const dt=Math.min(.045,(now-last)/1000);last=now;const t=now/1000;updateGame(dt,t);atomShop.update(dt);networkTick();updateNetworkMonsters(dt,t);updateAttackEffects(dt);updateModHUD(t);updateHud(t);updateVRScream(dt);for(const o of motes.children)o.position.y+=Math.sin(t+o.userData.phase)*dt*.035;renderer.render(scene,camera);}
+// MOBILE GPU COMPATIBILITY TEST: keep only eight nearby point lights in the shader.
+// Preserve originals, including their visibility and intensities, for PC and immersive VR.
+const phoneLightSources=[];scene.traverse(o=>{if(o.isPointLight)phoneLightSources.push({light:o,mask:o.layers.mask});});
+const phoneLightPool=Array.from({length:8},()=>{const l=new THREE.PointLight(0xffffff,0,1,2);l.visible=false;scene.add(l);return l;});
+let phoneLightingEnabled=false,phoneLightRefresh=-Infinity;
+const phoneCameraPosition=new THREE.Vector3(),phoneLightPosition=new THREE.Vector3();
+function updatePhoneGraphics(now){
+ const enabled=mobileLighting.matches&&!renderer.xr.isPresenting;
+ if(enabled!==phoneLightingEnabled){phoneLightingEnabled=enabled;phoneLightRefresh=-Infinity;for(const src of phoneLightSources)src.light.layers.mask=enabled?0:src.mask;for(const l of phoneLightPool)l.visible=enabled;}
+ if(!enabled||now-phoneLightRefresh<250)return;
+ phoneLightRefresh=now;camera.getWorldPosition(phoneCameraPosition);const ranked=[];
+ for(const src of phoneLightSources){const light=src.light;let visible=true;for(let o=light;o;o=o.parent)if(!o.visible){visible=false;break;}if(!visible||light.intensity<=0)continue;light.getWorldPosition(phoneLightPosition);const d=phoneLightPosition.distanceTo(phoneCameraPosition);if(light.distance>0&&d>light.distance+8)continue;ranked.push({light,position:phoneLightPosition.clone(),score:d/(light.intensity+0.4)});}
+ ranked.sort((a,b)=>a.score-b.score);
+ for(let i=0;i<phoneLightPool.length;i++){const p=phoneLightPool[i],src=ranked[i];if(!src){p.intensity=0;continue;}p.position.copy(src.position);p.color.copy(src.light.color);p.intensity=src.light.intensity;p.distance=src.light.distance;p.decay=src.light.decay;}
+}
+renderer.xr.addEventListener('sessionstart',()=>updatePhoneGraphics(performance.now()));
+renderer.xr.addEventListener('sessionend',()=>{phoneLightingEnabled=!(mobileLighting.matches&&!renderer.xr.isPresenting);updatePhoneGraphics(performance.now());});
+function frame(now){const dt=Math.min(.045,(now-last)/1000);last=now;const t=now/1000;updateGame(dt,t);atomShop.update(dt);networkTick();updateNetworkMonsters(dt,t);updateAttackEffects(dt);updateModHUD(t);updateHud(t);updateVRScream(dt);updatePhoneGraphics(now);for(const o of motes.children)o.position.y+=Math.sin(t+o.userData.phase)*dt*.035;renderer.render(scene,camera);}
 renderer.setAnimationLoop(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 // AIRLOCK MONKEYS TRANSFORM v1
 // AIRLOCK INDUSTRIAL WING TRANSFORM v1
