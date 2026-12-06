@@ -134,6 +134,10 @@
       this.root.add(this.label);
       scene.add(this.root);
       this.target = null;
+      this.attackUntil = 0;
+      this.attackStarted = 0;
+      this.attackDuration = 2650;
+      this.attackPosition = null;
     }
     _segment(mesh, from, to) {
       const delta = new this.THREE.Vector3().subVectors(to, from);
@@ -170,9 +174,29 @@
         this.root.visible = true;
       }
     }
+    playAttack(position, duration = 2650) {
+      this.attackPosition = position ? { x: position.x, y: 0, z: position.z } : null;
+      this.attackStarted = performance.now();
+      this.attackDuration = Math.max(2200, Math.min(3400, duration));
+      this.attackUntil = this.attackStarted + this.attackDuration;
+    }
     update() {
       if (!this.target) return;
-      const T = this.target, root = this.root;
+      const T = this.target, root = this.root, now = performance.now();
+      const attacking = now < this.attackUntil;
+      if (attacking) {
+        if (this.attackPosition) root.position.lerp(new this.THREE.Vector3(this.attackPosition.x, 0, this.attackPosition.z), .35);
+        const elapsed = (now - this.attackStarted) / 1000;
+        const fall = Math.max(0, Math.min(1, elapsed / .46));
+        const rise = Math.max(0, Math.min(1, (elapsed - 2.05) / .46));
+        root.rotation.z = 1.32 * fall * (1 - rise);
+        root.position.y = .025 + Math.max(0, Math.sin(elapsed * 17)) * .025 * (elapsed < 2.05 ? 1 : 0);
+        root.updateMatrixWorld(true);
+        this._poseArms();
+        return;
+      }
+      root.rotation.z *= .72;
+      root.position.y *= .72;
       root.position.lerp(new this.THREE.Vector3(T.position.x, T.position.y, T.position.z), .24);
       let d = T.yaw - root.rotation.y;
       d = Math.atan2(Math.sin(d), Math.cos(d)); root.rotation.y += d * .24;
@@ -212,7 +236,7 @@
       this.onPlayerLeft = options.onPlayerLeft || (() => {});
       this.onStatus = options.onStatus || (() => {});
       this.peer = null; this.role = 'offline'; this.roomCode = ''; this.roomKind = '';
-      this.connections = new Map(); this.players = new Map(); this.avatars = new Map();
+      this.connections = new Map(); this.players = new Map(); this.avatars = new Map(); this.pendingAttacks = new Map();
       this.localName = 'Player'; this.localPose = null; this.lastPoseAt = 0;
       this.lastActionAt = new Map(); this.stateTimer = 0; this.closed = false;
       this.ui = null; this.statusNode = null; this.roomNode = null;
@@ -372,6 +396,18 @@
       if (!pose || !this.THREE || !this.scene) return;
       let avatar = this.avatars.get(id); if (!avatar) { const colors = [0x67f5bc, 0x7ac7ff, 0xffd66b, 0xe3a0ff, 0xff8a8a]; avatar = new Avatar(this.THREE, this.scene, name, colors[this.avatars.size % colors.length]); this.avatars.set(id, avatar); }
       avatar.setTarget(pose);
+      const pending = this.pendingAttacks.get(id);
+      if (pending) {
+        avatar.playAttack(pending.position, Math.max(600, pending.duration - (performance.now() - pending.at)));
+        this.pendingAttacks.delete(id);
+      }
+    }
+    playAttack(id, payload = {}) {
+      const duration = Math.max(2200, Math.min(3400, Number(payload.duration) || 2650));
+      const avatar = this.avatars.get(id);
+      if (avatar) avatar.playAttack(payload.position, duration);
+      else this.pendingAttacks.set(id, { position: payload.position, duration, at: performance.now() });
+      return true;
     }
     update() { for (const avatar of this.avatars.values()) avatar.update(); }
     setLocalPose(pose) {
@@ -417,7 +453,7 @@
       if (this.closed && !this.peer) return;
       this.closed = true; clearInterval(this.stateTimer); this.stateTimer = 0;
       if (this.isGuest() && this.guestConn?.open) { try { this.guestConn.send({ v: VERSION, type: 'leave' }); } catch (_) {} }
-      for (const a of this.avatars.values()) a.dispose(); this.avatars.clear();
+      for (const a of this.avatars.values()) a.dispose(); this.avatars.clear(); this.pendingAttacks.clear();
       for (const c of this.connections.values()) try { c.close(); } catch (_) {}
       this.connections.clear(); this.players.clear(); this.guestConn = null; this.roster = [];
       if (this.peer) { try { this.peer.destroy(); } catch (_) {} this.peer = null; }
