@@ -10,6 +10,12 @@ export const AIRLOCK_SHOP_ITEMS = Object.freeze([
 ]);
 const ITEM_IDS = new Set(AIRLOCK_SHOP_ITEMS.map(x=>x.id));
 const MAX_BALANCE = 1_000_000;
+// A dev-code activation funds two full shop baskets. Consumables count as one
+// item in each basket; repeatable purchases can therefore be made twice.
+const DEV_CODE_GRANT = AIRLOCK_SHOP_ITEMS.reduce((total,item)=>total+item.price,0)*2;
+const DEV_ACTIVATION_COUNT_KEY = '__airlockDevCodeActivationCount';
+const DEV_ACTIVATIONS_HANDLED_KEY = '__airlockShopDevActivationsHandled';
+const DEV_ACTIVATION_EVENT = 'airlock-dev-code-activated';
 
 export function sanitizeWalletState(input, validPickupIds = []) {
   const validPickups = new Set(validPickupIds);
@@ -54,6 +60,19 @@ export function createAirlockShop({
   const emit=(name,payload)=>{for(const fn of events.get(name)||[])try{fn(payload);}catch(err){console.warn('airlock shop listener failed',err);}};
   const save=()=>writeStored(state);
   const owns=id=>state.owned.includes(id);
+  function applyPendingDevGrants(){
+    const count=Number(globalThis[DEV_ACTIVATION_COUNT_KEY]);
+    const handled=Number(globalThis[DEV_ACTIVATIONS_HANDLED_KEY])||0;
+    if(!Number.isSafeInteger(count)||count<=handled)return false;
+    const activations=count-handled,previous=state.balance;
+    state.balance=Math.min(MAX_BALANCE,state.balance+DEV_CODE_GRANT*activations);
+    globalThis[DEV_ACTIVATIONS_HANDLED_KEY]=count;
+    const granted=state.balance-previous;
+    save();lastNotice=`Developer tokens added: ${granted}.`;refresh();
+    emit('dev-grant',{tokens:granted,activations,balance:state.balance});
+    return true;
+  }
+  const onDevActivation=()=>applyPendingDevGrants();
 
   const atomMat=new THREE.MeshStandardMaterial({color:0x8affd2,emissive:0x19a877,emissiveIntensity:2.7,metalness:.12,roughness:.25});
   const ringMat=new THREE.MeshStandardMaterial({color:0x7dffd0,emissive:0x11a873,emissiveIntensity:2.4,transparent:true,opacity:.95,metalness:.12,roughness:.28});
@@ -138,8 +157,10 @@ export function createAirlockShop({
     if(companion.visible){companion.rotation.y+=dt*.75;companion.position.y=-.2+Math.sin(time*1.7)*.035;}
     renderXR();
   }
-  function dispose(){if(disposed)return;disposed=true;launch.remove();panel.remove();fireButton.remove();style.remove();removeEventListener('keydown',onKey);camera.remove(xrPanel,beacon,companion);scene.remove(...pickups.map(p=>p.group));for(const p of pickups)p.group.traverse(o=>{o.geometry?.dispose?.();});octGeo.dispose();ringGeo.dispose();atomMat.dispose();ringMat.dispose();xrPanel.geometry.dispose();xrPanel.material.dispose();texture.dispose();companionCore.geometry.dispose();companion.traverse(o=>{if(o.geometry&&o!==companionCore)o.geometry.dispose();});beacon.dispose?.();}
+  function dispose(){if(disposed)return;disposed=true;launch.remove();panel.remove();fireButton.remove();style.remove();removeEventListener('keydown',onKey);globalThis.removeEventListener?.(DEV_ACTIVATION_EVENT,onDevActivation);camera.remove(xrPanel,beacon,companion);scene.remove(...pickups.map(p=>p.group));for(const p of pickups)p.group.traverse(o=>{o.geometry?.dispose?.();});octGeo.dispose();ringGeo.dispose();atomMat.dispose();ringMat.dispose();xrPanel.geometry.dispose();xrPanel.material.dispose();texture.dispose();companionCore.geometry.dispose();companion.traverse(o=>{if(o.geometry&&o!==companionCore)o.geometry.dispose();});beacon.dispose?.();}
+  globalThis.addEventListener?.(DEV_ACTIVATION_EVENT,onDevActivation);
   refresh();
+  applyPendingDevGrants();
   return {
     update,handleXRSelect,handleXRFire,fire:fireShot,open:()=>setOpen(true),close:()=>setOpen(false),toggle:()=>setOpen(!open),purchase,
     owns,getSpeedMultiplier:()=>owns('sprint-coil')?1.18:1,
