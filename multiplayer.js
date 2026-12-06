@@ -138,6 +138,7 @@
       this.attackStarted = 0;
       this.attackDuration = 2650;
       this.attackPosition = null;
+      this.knockUntil = 0;
     }
     _segment(mesh, from, to) {
       const delta = new this.THREE.Vector3().subVectors(to, from);
@@ -180,6 +181,7 @@
       this.attackDuration = Math.max(2200, Math.min(3400, duration));
       this.attackUntil = this.attackStarted + this.attackDuration;
     }
+    playKnockdown(duration = 3000) { this.knockUntil = performance.now() + Math.max(0, Math.min(3000, Number(duration) || 3000)); }
     update() {
       if (!this.target) return;
       const T = this.target, root = this.root, now = performance.now();
@@ -195,8 +197,8 @@
         this._poseArms();
         return;
       }
-      root.rotation.z *= .72;
-      root.position.y *= .72;
+      if (now < this.knockUntil) { root.rotation.z += (1.12 - root.rotation.z) * .24; root.position.y = 0; }
+      else { root.rotation.z *= .72; root.position.y *= .72; }
       root.position.lerp(new this.THREE.Vector3(T.position.x, T.position.y, T.position.z), .24);
       let d = T.yaw - root.rotation.y;
       d = Math.atan2(Math.sin(d), Math.cos(d)); root.rotation.y += d * .24;
@@ -236,7 +238,7 @@
       this.onPlayerLeft = options.onPlayerLeft || (() => {});
       this.onStatus = options.onStatus || (() => {});
       this.peer = null; this.role = 'offline'; this.roomCode = ''; this.roomKind = '';
-      this.connections = new Map(); this.players = new Map(); this.avatars = new Map(); this.pendingAttacks = new Map();
+      this.connections = new Map(); this.players = new Map(); this.avatars = new Map(); this.pendingAttacks = new Map(); this.pendingKnockdowns = new Map();
       this.localName = 'Player'; this.localPose = null; this.lastPoseAt = 0;
       this.lastActionAt = new Map(); this.stateTimer = 0; this.closed = false;
       this.ui = null; this.statusNode = null; this.roomNode = null;
@@ -370,16 +372,22 @@
         this._status(`Joined room · ${this.roster.length}/${MAX_PLAYERS} players`);
         this.roomNode.textContent = this.roomCode === 'PUBLIC' ? 'PUBLIC ROOM' : `CODE: ${this.roomCode}`;
         this.applyGameState(msg.game || {}, { initial: true });
+        this.players.clear();
+        for (const p of this.roster) if (p.id !== this.myId) this.players.set(p.id, { ...p, pose: msg.poses?.[p.id] ? this._cleanPose(msg.poses[p.id]) : null });
         // Hydrate every other avatar from the initial snapshot, including host.
         for (const p of this.roster) if (p.id !== this.myId && msg.poses?.[p.id]) this._upsertAvatar(p.id, p.name, msg.poses[p.id]);
         this._roster(); this.onPlayerJoined({ id: 'host', name: 'Host' });
       } else if (msg.type === 'pose') {
         const p = (this.roster || []).find(x => x.id === msg.id) || { id: msg.id, name: msg.id === 'host' ? 'Host' : 'Player' };
-        this._upsertAvatar(msg.id, p.name, this._cleanPose(msg.pose));
+        const next = this._cleanPose(msg.pose); if (!next) return;
+        if (msg.id !== this.myId) { const record = this.players.get(msg.id) || { ...p, pose: null }; if (record.pose) record.previousPose = record.pose; record.pose = next; this.players.set(msg.id, record); }
+        this._upsertAvatar(msg.id, p.name, next);
       } else if (msg.type === 'player-joined') {
-        this.roster = (this.roster || []).filter(p => p.id !== msg.player?.id).concat(msg.player || []); this._roster(); this.onPlayerJoined(msg.player);
+        this.roster = (this.roster || []).filter(p => p.id !== msg.player?.id).concat(msg.player || []);
+        if (msg.player?.id && msg.player.id !== this.myId) this.players.set(msg.player.id, { ...msg.player, pose: null });
+        this._roster(); this.onPlayerJoined(msg.player);
       } else if (msg.type === 'player-left') {
-        this.roster = (this.roster || []).filter(p => p.id !== msg.id); this._removeAvatar(msg.id); this._roster(); this.onPlayerLeft(msg.id);
+        this.roster = (this.roster || []).filter(p => p.id !== msg.id); this.players.delete(msg.id); this._removeAvatar(msg.id); this._roster(); this.onPlayerLeft(msg.id);
       } else if (msg.type === 'state') this.applyGameState(msg.state || {}, { initial: false });
       else if (msg.type === 'event') {
         if (msg.state) this.applyGameState(msg.state, { initial: false, event: msg.event });
@@ -401,6 +409,13 @@
         avatar.playAttack(pending.position, Math.max(600, pending.duration - (performance.now() - pending.at)));
         this.pendingAttacks.delete(id);
       }
+      const down = this.pendingKnockdowns.get(id);
+      if (down) { avatar.playKnockdown(Math.max(0, down.until - performance.now())); this.pendingKnockdowns.delete(id); }
+    }
+    playKnockdown(id, duration = 3000) {
+      const ms = Math.max(0, Math.min(3000, Number(duration) || 3000)), avatar = this.avatars.get(id);
+      if (avatar) avatar.playKnockdown(ms); else this.pendingKnockdowns.set(id, { until: performance.now() + ms });
+      return true;
     }
     playAttack(id, payload = {}) {
       const duration = Math.max(2200, Math.min(3400, Number(payload.duration) || 2650));
@@ -453,7 +468,7 @@
       if (this.closed && !this.peer) return;
       this.closed = true; clearInterval(this.stateTimer); this.stateTimer = 0;
       if (this.isGuest() && this.guestConn?.open) { try { this.guestConn.send({ v: VERSION, type: 'leave' }); } catch (_) {} }
-      for (const a of this.avatars.values()) a.dispose(); this.avatars.clear(); this.pendingAttacks.clear();
+      for (const a of this.avatars.values()) a.dispose(); this.avatars.clear(); this.pendingAttacks.clear(); this.pendingKnockdowns.clear();
       for (const c of this.connections.values()) try { c.close(); } catch (_) {}
       this.connections.clear(); this.players.clear(); this.guestConn = null; this.roster = [];
       if (this.peer) { try { this.peer.destroy(); } catch (_) {} this.peer = null; }
