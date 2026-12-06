@@ -138,6 +138,8 @@
       this.attackStarted = 0;
       this.attackDuration = 2650;
       this.attackPosition = null;
+      this.attackHidden = false;
+      this.attackWasVisible = false;
       this.knockUntil = 0;
     }
     _segment(mesh, from, to) {
@@ -178,13 +180,24 @@
     playAttack(position, duration = 2650) {
       this.attackPosition = position ? { x: position.x, y: 0, z: position.z } : null;
       this.attackStarted = performance.now();
-      this.attackDuration = Math.max(2200, Math.min(3400, duration));
+      // Duration is milliseconds here. Keep the remote suit hidden while the
+      // duplicated cinematic victim is rendered by the game, then restore it.
+      this.attackDuration = clamp(Number(duration) || 0, 0, 12000);
       this.attackUntil = this.attackStarted + this.attackDuration;
+      this.attackWasVisible = this.root.visible;
+      this.attackHidden = this.attackWasVisible;
+      if (this.attackHidden) this.root.visible = false;
+      return true;
     }
     playKnockdown(duration = 3000) { this.knockUntil = performance.now() + Math.max(0, Math.min(3000, Number(duration) || 3000)); }
     update() {
       if (!this.target) return;
       const T = this.target, root = this.root, now = performance.now();
+      if (this.attackHidden && now >= this.attackUntil) {
+        root.visible = this.attackWasVisible;
+        this.attackHidden = false;
+        this.attackUntil = 0;
+      }
       const attacking = now < this.attackUntil;
       if (attacking) {
         if (this.attackPosition) root.position.lerp(new this.THREE.Vector3(this.attackPosition.x, 0, this.attackPosition.z), .35);
@@ -406,7 +419,8 @@
       avatar.setTarget(pose);
       const pending = this.pendingAttacks.get(id);
       if (pending) {
-        avatar.playAttack(pending.position, Math.max(600, pending.duration - (performance.now() - pending.at)));
+        const remaining = pending.until - performance.now();
+        if (remaining > 100) avatar.playAttack(pending.position, remaining);
         this.pendingAttacks.delete(id);
       }
       const down = this.pendingKnockdowns.get(id);
@@ -417,11 +431,15 @@
       if (avatar) avatar.playKnockdown(ms); else this.pendingKnockdowns.set(id, { until: performance.now() + ms });
       return true;
     }
+    // Optional cinematic API for the game animator: playAttack(id,
+    // { position, duration }). Duration accepts seconds (e.g. 6) or
+    // milliseconds (e.g. 6000), matching the game's existing event shapes.
     playAttack(id, payload = {}) {
-      const duration = Math.max(2200, Math.min(3400, Number(payload.duration) || 2650));
+      const raw = Number(payload.duration);
+      const duration = clamp(Number.isFinite(raw) && raw > 0 ? (raw <= 12 ? raw * 1000 : raw) : 2650, 2200, 12000);
       const avatar = this.avatars.get(id);
       if (avatar) avatar.playAttack(payload.position, duration);
-      else this.pendingAttacks.set(id, { position: payload.position, duration, at: performance.now() });
+      else this.pendingAttacks.set(id, { position: payload.position, until: performance.now() + duration });
       return true;
     }
     update() { for (const avatar of this.avatars.values()) avatar.update(); }
