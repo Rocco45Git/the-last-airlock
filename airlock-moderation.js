@@ -13,6 +13,13 @@
     ['oliverguy', { role: 'moderator', dev: true }]
   ]);
   const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const modControls = window.airlockModControls && typeof window.airlockModControls === 'object'
+    ? window.airlockModControls : {};
+  modControls.punch = modControls.punch === true;
+  modControls.fly = modControls.fly === true;
+  modControls.speed = Number.isFinite(Number(modControls.speed))
+    ? Math.max(1, Math.min(10, Math.round(Number(modControls.speed)))) : 1;
+  window.airlockModControls = modControls;
   function recordDevActivation(role) {
     if (role?.dev !== true) return;
     const key = '__airlockDevCodeActivationCount';
@@ -36,12 +43,28 @@
       this.destroyed = false;
       this._makeUI();
       this._onKey = e => {
-        if (e.repeat || e.code !== 'KeyB' || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
         const t = e.target;
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-        e.preventDefault(); this.toggleMenu();
+        if (e.code === 'KeyV') {
+          if (!this._canAccessModMenu()) return;
+          e.preventDefault(); this.toggleMenu(); return;
+        }
+        // Keep the original B shortcut as a way for anyone to open the code-entry panel.
+        if (e.code === 'KeyB') { e.preventDefault(); this.toggleMenu(); }
       };
       document.addEventListener('keydown', this._onKey);
+      this._prevMPDestroy = mp.destroy;
+      if (typeof this._prevMPDestroy === 'function') {
+        this._wrappedMPDestroy = (...args) => {
+          const wasOnline = mp.isOnline();
+          let result;
+          try { result = this._prevMPDestroy.apply(mp, args); }
+          finally { if (wasOnline) { this._resetModPowers(); this._render(); } }
+          return result;
+        };
+        mp.destroy = this._wrappedMPDestroy;
+      }
       this._prevJoined = mp.onPlayerJoined;
       mp.onPlayerJoined = player => {
         try { this._prevJoined?.(player); } catch (err) { console.error('Previous onPlayerJoined failed', err); }
@@ -69,7 +92,7 @@
         mp._watchGuestConnection = conn => {
           this._prevWatchGuest.call(mp, conn);
           this._bindGuestConnection(conn);
-          conn.on('close', () => { this.localRole = null; this.remoteRoster = []; this._render(); });
+          conn.on('close', () => { this._setLocalRole(null); this.remoteRoster = []; this._render(); });
         };
       }
       for (const conn of mp.connections?.values?.() || []) this._bindHostConnection(conn);
@@ -78,6 +101,21 @@
     }
 
     static install(mp, options) { return new AirlockModeration(mp, options); }
+    _canAccessModMenu() {
+      return this.isModerator(this.mp.isHost() ? 'host' : this.mp.myId);
+    }
+    _resetModPowers() {
+      modControls.punch = false; modControls.fly = false; modControls.speed = 1;
+    }
+    _setLocalRole(role) {
+      if (this.localRole?.role !== role?.role || this.localRole?.dev !== role?.dev) this._resetModPowers();
+      this.localRole = role;
+      if (!this._canAccessModMenu()) this._resetModPowers();
+    }
+    _setModSpeed(value) {
+      const parsed = Number.parseInt(value, 10);
+      modControls.speed = Number.isFinite(parsed) ? Math.max(1, Math.min(10, parsed)) : 1;
+    }
     isModerator(id) {
       if (!this.mp.isOnline()) return ['moderator','owner'].includes(this.localRole?.role);
       if (id === 'host') return this.mp.isHost() && ['moderator', 'owner'].includes(this.localRole?.role);
@@ -103,7 +141,7 @@
       const key = norm(code), role = CODES.get(key);
       if (!role) { this._status('Code not recognized'); return false; }
       if (this.mp.isHost() || !this.mp.isOnline()) {
-        this.localRole = { ...role };
+        this._setLocalRole({ ...role });
         recordDevActivation(role);
         this._status(`Local role: ${role.role}`); this._render(); this._publishRoster(); return true;
       }
@@ -149,6 +187,14 @@
         else if (action === 'activate') this.authenticate(this.panel.querySelector('#airlock-mod-code').value);
         else if (action === 'ban') this.ban(button.dataset.id);
         else if (action === 'logout-devs') this.logoutOtherDevs();
+        else if (action === 'punch' && this._canAccessModMenu()) { modControls.punch = !modControls.punch; this._render(); }
+        else if (action === 'fly' && this._canAccessModMenu()) { modControls.fly = !modControls.fly; this._render(); }
+      });
+      this.panel.addEventListener('input', event => {
+        if (event.target?.dataset?.mod !== 'speed' || !this._canAccessModMenu()) return;
+        this._setModSpeed(event.target.value);
+        const output = this.panel.querySelector('#airlock-mod-speed-value');
+        if (output) output.textContent = String(modControls.speed);
       });
       this.panel.style.display = 'none';
       const buttonStack=document.createElement('div');buttonStack.id='airlock-menu-stack';buttonStack.style.cssText='position:fixed;right:18px;top:66px;z-index:12;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:auto';
@@ -188,12 +234,12 @@
     _onGuestMessage(msg) {
       if (!msg || msg.v !== VERSION) return;
       if (msg.type === 'mod-auth-result') {
-        if (msg.accepted) { this.localRole = { role: msg.role, dev: !!msg.dev }; recordDevActivation(this.localRole); this._status(`Role active: ${msg.role}`); }
-        else { this.localRole = null; this._status(msg.reason || 'Role rejected'); }
+        if (msg.accepted) { this._setLocalRole({ role: msg.role, dev: !!msg.dev }); recordDevActivation(this.localRole); this._status(`Role active: ${msg.role}`); }
+        else { this._setLocalRole(null); this._status(msg.reason || 'Role rejected'); }
         this._render();
       } else if (msg.type === 'mod-roster') {
         this.remoteRoster = Array.isArray(msg.players) ? msg.players : []; this._render();
-      } else if (msg.type === 'mod-logged-out') { this.localRole = null; this._render(); this._status('Your dev role was logged out by the owner'); } else if (msg.type === 'mod-notice') this._status(msg.text || 'Moderation request processed');
+      } else if (msg.type === 'mod-logged-out') { this._setLocalRole(null); this._render(); this._status('Your dev role was logged out by the owner'); } else if (msg.type === 'mod-notice') this._status(msg.text || 'Moderation request processed');
     }
 
     _hostBan(targetId, reason, actor = 'host') {
@@ -211,7 +257,7 @@
       const owner = actor === 'host' ? this.localRole?.role === 'owner' : this.roles.get(actor)?.role === 'owner';
       if (!this.mp.isHost() || !owner) return 0;
       let count = 0;
-      if (actor !== 'host' && this.localRole?.dev) { this.localRole = null; count++; }
+      if (actor !== 'host' && this.localRole?.dev) { this._setLocalRole(null); count++; }
       for (const [id, role] of [...this.roles]) {
         if (id === actor || role?.dev !== true) continue;
         const conn = this.mp.connections.get(id);
@@ -243,6 +289,28 @@
         list.appendChild(row);
       }
       const actions = this.panel.querySelector('#airlock-mod-actions'); actions.replaceChildren();
+      if (this._canAccessModMenu()) {
+        const controls = document.createElement('div');
+        controls.style.cssText = 'border-top:1px solid #ffffff20;margin-top:8px;padding-top:8px';
+        const heading = document.createElement('p'); heading.textContent = 'PLAYER POWERS'; controls.appendChild(heading);
+        const punch = document.createElement('button'); punch.dataset.mod = 'punch';
+        punch.textContent = `PUNCH: ${modControls.punch ? 'ON' : 'OFF'}`;
+        punch.setAttribute('aria-pressed', String(modControls.punch)); controls.appendChild(punch);
+        const fly = document.createElement('button'); fly.dataset.mod = 'fly';
+        fly.textContent = `FLY: ${modControls.fly ? 'ON' : 'OFF'}`;
+        fly.setAttribute('aria-pressed', String(modControls.fly)); controls.appendChild(fly);
+        const speedLabel = document.createElement('label');
+        speedLabel.style.cssText = 'display:block;margin-top:8px;color:#b8c9c7';
+        speedLabel.textContent = 'Speed modifier: ';
+        const speedValue = document.createElement('output'); speedValue.id = 'airlock-mod-speed-value';
+        speedValue.textContent = String(modControls.speed); speedLabel.appendChild(speedValue);
+        const speed = document.createElement('input'); speed.type = 'range'; speed.min = '1'; speed.max = '10'; speed.step = '1';
+        speed.value = String(modControls.speed); speed.dataset.mod = 'speed';
+        speed.setAttribute('aria-label', 'Speed modifier, 1 normal, 10 fastest');
+        speedLabel.appendChild(speed); controls.appendChild(speedLabel);
+        const help = document.createElement('p'); help.textContent = '1 = normal · 10 = fastest'; controls.appendChild(help);
+        actions.appendChild(controls);
+      } else this._resetModPowers();
       if (this.localRole?.role === 'owner') { const b = document.createElement('button'); b.dataset.mod = 'logout-devs'; b.textContent = 'LOG OUT OTHER DEVS'; actions.appendChild(b); }
     }
     _pollXR() {
@@ -264,9 +332,11 @@
     }
 
     destroy() {
-      this.destroyed = true; if (this._raf) cancelAnimationFrame(this._raf);
+      this.destroyed = true; this._setLocalRole(null); this._resetModPowers();
+      if (this._raf) cancelAnimationFrame(this._raf);
       document.removeEventListener('keydown', this._onKey);
       if (this.mp.onPlayerJoined !== this._prevJoined) this.mp.onPlayerJoined = this._prevJoined;
+      if (this._wrappedMPDestroy && this.mp.destroy === this._wrappedMPDestroy) this.mp.destroy = this._prevMPDestroy;
       if (this._prevWatchGuest && this.mp._watchGuestConnection) this.mp._watchGuestConnection = this._prevWatchGuest;
       this.panel?.remove(); this.roles.clear(); this.bans.clear();
     }
