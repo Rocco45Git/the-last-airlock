@@ -13,6 +13,13 @@
     ['oliverguy', { role: 'moderator', dev: true }]
   ]);
   const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  function recordDevActivation(role) {
+    if (role?.dev !== true) return;
+    const key = '__airlockDevCodeActivationCount';
+    const count = Number.isSafeInteger(window[key]) && window[key] >= 0 ? window[key] : 0;
+    window[key] = count + 1;
+    window.dispatchEvent(new Event('airlock-dev-code-activated'));
+  }
 
   class AirlockModeration {
     constructor(mp, options = {}) {
@@ -97,6 +104,7 @@
       if (!role) { this._status('Code not recognized'); return false; }
       if (this.mp.isHost() || !this.mp.isOnline()) {
         this.localRole = { ...role };
+        recordDevActivation(role);
         this._status(`Local role: ${role.role}`); this._render(); this._publishRoster(); return true;
       }
       const conn = this.mp.guestConn;
@@ -180,7 +188,7 @@
     _onGuestMessage(msg) {
       if (!msg || msg.v !== VERSION) return;
       if (msg.type === 'mod-auth-result') {
-        if (msg.accepted) { this.localRole = { role: msg.role, dev: !!msg.dev }; this._status(`Role active: ${msg.role}`); }
+        if (msg.accepted) { this.localRole = { role: msg.role, dev: !!msg.dev }; recordDevActivation(this.localRole); this._status(`Role active: ${msg.role}`); }
         else { this.localRole = null; this._status(msg.reason || 'Role rejected'); }
         this._render();
       } else if (msg.type === 'mod-roster') {
